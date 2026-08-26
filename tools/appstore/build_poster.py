@@ -18,7 +18,7 @@ from render_lib import Canvas, font, linear_gradient, radial_glow, rounded_mask,
 from screens import Phone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-HERO = os.path.join(ROOT, "attached_assets", "generated_images", "poster-lifestyle-hero.jpg")
+HERO = os.path.join(ROOT, "artifacts", "doggodex-home", "src", "assets", "images", "poster-lifestyle-hero.jpg")
 LOGO = os.path.join(ROOT, "artifacts", "mobile", "assets", "images", "logo.png")
 OUT = os.path.join(ROOT, "attached_assets", "appstore", "pawdex-poster-2400x3600.jpg")
 

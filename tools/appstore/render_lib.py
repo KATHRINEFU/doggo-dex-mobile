@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import glob
 import json
-import math
 import os
 from typing import Iterable, Sequence
 
@@ -375,59 +374,16 @@ class Canvas:
         return path
 
 
-def dog_shutter_icon(size: int, aa: int = 4) -> Image.Image:
-    """Render the transparent yellow dog shutter used by the app and creatives."""
+def dog_shutter_icon(size: int) -> Image.Image:
+    """Load the approved dog shutter artwork at the requested display size."""
     n = max(1, int(round(size)))
-    scale = max(1, int(aa))
-    canvas_size = n * scale
-    icon = Canvas(canvas_size, canvas_size)
-    d = icon.draw
-
-    def sc(point):
-        return tuple(int(round(value * scale)) for value in point)
-
-    radius = n / 2
-    center = (radius, radius)
-    accent = "#FFCB05"
-    navy = "#0A2540"
-    surface = "#F7FAFC"
-
-    d.ellipse(
-        (0, 0, canvas_size - 1, canvas_size - 1),
-        fill=accent,
-        outline=navy,
-        width=max(1, int(canvas_size * 0.03)),
-    )
-    d.ellipse(sc((n * 0.13, n * 0.13, n * 0.87, n * 0.87)), fill=surface)
-
-    blade = [
-        (-0.22 * n, -0.36 * n),
-        (0.18 * n, -0.36 * n),
-        (0.27 * n, -0.14 * n),
-        (0.08 * n, -0.03 * n),
-        (-0.11 * n, -0.08 * n),
-    ]
-    for step in range(6):
-        angle = math.radians(step * 60)
-        points = [
-            sc((
-                center[0] + x * math.cos(angle) - y * math.sin(angle),
-                center[1] + x * math.sin(angle) + y * math.cos(angle),
-            ))
-            for x, y in blade
-        ]
-        d.polygon(points, fill=accent)
-
-    face_r = n * 0.16
-    d.ellipse(sc((radius - face_r, radius - face_r, radius + face_r, radius + face_r)), fill=navy)
-    d.ellipse(sc((radius - n * 0.12, radius - n * 0.13, radius - n * 0.03, radius - n * 0.015)), fill=accent)
-    d.ellipse(sc((radius + n * 0.03, radius - n * 0.13, radius + n * 0.12, radius - n * 0.015)), fill=accent)
-    d.ellipse(sc((radius - n * 0.105, radius - n * 0.07, radius + n * 0.105, radius + n * 0.12)), fill=accent)
-    d.ellipse(sc((radius - n * 0.057, radius - n * 0.018, radius - n * 0.02, radius + n * 0.02)), fill=navy)
-    d.ellipse(sc((radius + n * 0.02, radius - n * 0.018, radius + n * 0.057, radius + n * 0.02)), fill=navy)
-    d.ellipse(sc((radius - n * 0.032, radius + n * 0.035, radius + n * 0.032, radius + n * 0.09)), fill=surface)
-
-    return icon.img.resize((n, n), Image.LANCZOS)
+    source = os.path.join(ROOT, "attached_assets", "dog-shutter-icon.png")
+    if not os.path.exists(source):
+        raise FileNotFoundError(
+            "Approved dog shutter asset is missing. Run tools/appstore/export_shutter.py first."
+        )
+    with Image.open(source) as image:
+        return image.convert("RGBA").resize((n, n), Image.LANCZOS)
 
 
 def wrap(s: str, fnt: ImageFont.FreeTypeFont, max_w: float, tracking: float = 0.0) -> list[str]:
