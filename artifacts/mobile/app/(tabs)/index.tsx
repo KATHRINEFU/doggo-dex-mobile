@@ -304,7 +304,7 @@ export default function HomeScreen() {
           <View style={styles.hintRow}>
             <Feather name="arrow-up" size={12} color="rgba(90,200,250,0.9)" />
             <Text style={styles.hintText}>
-              Tap the Pokéball to scan a dog
+              Tap the shutter to scan a dog
             </Text>
           </View>
         </LiquidGlass>

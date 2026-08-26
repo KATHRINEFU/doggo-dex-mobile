@@ -11,7 +11,7 @@ import Animated, {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { BottomTabBarProps } from "@react-navigation/bottom-tabs";
 import { useAuth } from "@clerk/expo";
-import { PokeBall } from "@/components/PokeBall";
+import { DogShutter } from "@/components/DogShutter";
 import { useScan } from "@/context/ScanContext";
 
 const LEFT_TABS = [
@@ -30,7 +30,7 @@ const TAB_HREFS: Record<string, Href> = {
   medals: "/(tabs)/medals",
 };
 
-const POKEBALL_SIZE = 68;
+const SHUTTER_SIZE = 68;
 const BAR_HEIGHT = 62;
 
 function TabItem({
@@ -81,21 +81,21 @@ function TabItem({
   );
 }
 
-function PoGoTabBar({ state, navigation }: BottomTabBarProps) {
+function DoggoTabBar({ state, navigation }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
   const { openCameraScan, isScanning } = useScan();
   const { isSignedIn } = useAuth();
   const router = useRouter();
 
-  const ballScale = useSharedValue(1);
+  const shutterScale = useSharedValue(1);
 
-  const ballStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: ballScale.value }],
+  const shutterStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: shutterScale.value }],
   }));
 
-  function handlePokeballPress() {
-    ballScale.value = withSpring(0.85, { damping: 10, stiffness: 400 }, () => {
-      ballScale.value = withSpring(1, { damping: 12, stiffness: 280 });
+  function handleShutterPress() {
+    shutterScale.value = withSpring(0.85, { damping: 10, stiffness: 400 }, () => {
+      shutterScale.value = withSpring(1, { damping: 12, stiffness: 280 });
     });
     if (!isSignedIn) {
       router.push("/(auth)/sign-in");
@@ -134,17 +134,20 @@ function PoGoTabBar({ state, navigation }: BottomTabBarProps) {
       style={[styles.wrapper, { paddingBottom: bottomPad }]}
       pointerEvents="box-none"
     >
-      {/* Pokéball — floats above the bar */}
-      <Animated.View style={[styles.pokeballWrap, ballStyle]} pointerEvents="box-none">
+      {/* Dog shutter — floats above the bar */}
+      <Animated.View style={[styles.shutterWrap, shutterStyle]} pointerEvents="box-none">
         <Pressable
-          onPress={handlePokeballPress}
+          onPress={handleShutterPress}
           disabled={isScanning}
+          accessibilityRole="button"
+          accessibilityLabel="Open camera to scan a dog"
+          testID="scan-shutter"
           style={({ pressed }) => [
-            styles.pokeballHit,
+            styles.shutterHit,
             pressed && { opacity: 0.85 },
           ]}
         >
-          <PokeBall size={POKEBALL_SIZE} shadow />
+          <DogShutter size={SHUTTER_SIZE} shadow />
         </Pressable>
       </Animated.View>
 
@@ -165,8 +168,8 @@ function PoGoTabBar({ state, navigation }: BottomTabBarProps) {
             />
           ))}
 
-          {/* Spacer under the Pokéball */}
-          <View style={{ width: POKEBALL_SIZE + 8 }} />
+          {/* Spacer under the dog shutter */}
+          <View style={{ width: SHUTTER_SIZE + 8 }} />
 
           {RIGHT_TABS.map((t) => (
             <TabItem
@@ -194,14 +197,14 @@ const styles = StyleSheet.create({
     alignItems: "center",
     pointerEvents: "box-none" as any,
   },
-  pokeballWrap: {
+  shutterWrap: {
     position: "absolute",
-    top: -(POKEBALL_SIZE / 2) - 6,
+    top: -(SHUTTER_SIZE / 2) - 6,
     alignSelf: "center",
     zIndex: 20,
   },
-  pokeballHit: {
-    borderRadius: POKEBALL_SIZE / 2,
+  shutterHit: {
+    borderRadius: SHUTTER_SIZE / 2,
   },
   bar: {
     width: "100%",
@@ -261,7 +264,7 @@ const styles = StyleSheet.create({
 export default function TabLayout() {
   return (
     <Tabs
-      tabBar={(props: any) => <PoGoTabBar {...props} />}
+      tabBar={(props: any) => <DoggoTabBar {...props} />}
       screenOptions={{
         headerShown: false,
         lazy: true,

@@ -11,6 +11,7 @@ import {
   View,
 } from "react-native";
 import { Feather } from "@expo/vector-icons";
+import { DogShutter } from "@/components/DogShutter";
 
 interface Props {
   visible: boolean;
@@ -26,7 +27,7 @@ export function ScanningOverlay({ visible, imageUri, usingGptFallback, onCancel 
   const scanY = useRef(new Animated.Value(0)).current;
   const pulseScale = useRef(new Animated.Value(1)).current;
   const pulseOpacity = useRef(new Animated.Value(0.6)).current;
-  const pokeRotate = useRef(new Animated.Value(0)).current;
+  const shutterRotate = useRef(new Animated.Value(0)).current;
   const dot1 = useRef(new Animated.Value(0.3)).current;
   const dot2 = useRef(new Animated.Value(0.3)).current;
   const dot3 = useRef(new Animated.Value(0.3)).current;
@@ -65,9 +66,9 @@ export function ScanningOverlay({ visible, imageUri, usingGptFallback, onCancel 
       ]),
     );
 
-    // Pokéball spin
+    // Dog shutter spin
     const spinAnim = Animated.loop(
-      Animated.timing(pokeRotate, {
+      Animated.timing(shutterRotate, {
         toValue: 1,
         duration: 1600,
         easing: Easing.linear,
@@ -107,7 +108,7 @@ export function ScanningOverlay({ visible, imageUri, usingGptFallback, onCancel 
       scanY.setValue(0);
       pulseScale.setValue(1);
       pulseOpacity.setValue(0.6);
-      pokeRotate.setValue(0);
+      shutterRotate.setValue(0);
       dot1.setValue(0.3);
       dot2.setValue(0.3);
       dot3.setValue(0.3);
@@ -119,7 +120,7 @@ export function ScanningOverlay({ visible, imageUri, usingGptFallback, onCancel 
     outputRange: [-IMAGE_SIZE / 2, IMAGE_SIZE / 2],
   });
 
-  const spinDeg = pokeRotate.interpolate({
+  const spinDeg = shutterRotate.interpolate({
     inputRange: [0, 1],
     outputRange: ["0deg", "360deg"],
   });
@@ -198,17 +199,14 @@ export function ScanningOverlay({ visible, imageUri, usingGptFallback, onCancel 
           </View>
         </View>
 
-        {/* Pokéball spinner */}
-        <Animated.View style={[styles.pokeball, { transform: [{ rotate: spinDeg }] }]}>
-          <View style={styles.pokeTop} />
-          <View style={styles.pokeMid} />
-          <View style={styles.pokeBot} />
-          <View style={styles.pokeCenter} />
+        {/* Dog shutter spinner */}
+        <Animated.View style={[styles.shutterSpinner, { transform: [{ rotate: spinDeg }] }]}>
+          <DogShutter size={44} shadow />
         </Animated.View>
 
         {/* Label */}
         <Text style={styles.label}>
-          {usingGptFallback ? "🔍 Sniffing a little deeper…" : "Analyzing breed"}
+          {usingGptFallback ? "Sniffing a little deeper…" : "Analyzing breed"}
         </Text>
 
         {/* Dots */}
@@ -300,38 +298,11 @@ const styles = StyleSheet.create({
   cornerBL: { bottom: 0, left: 0, borderBottomWidth: BORDER, borderLeftWidth: BORDER, borderBottomLeftRadius: 6 },
   cornerBR: { bottom: 0, right: 0, borderBottomWidth: BORDER, borderRightWidth: BORDER, borderBottomRightRadius: 6 },
 
-  // Mini pokéball
-  pokeball: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    overflow: "hidden",
-    borderWidth: 2.5,
-    borderColor: "#222",
-  },
-  pokeTop: { height: "50%", backgroundColor: "#E53935" },
-  pokeBot: { height: "50%", backgroundColor: "#FFFFFF" },
-  pokeMid: {
-    position: "absolute",
-    top: "50%",
-    left: 0,
-    right: 0,
-    height: 5,
-    backgroundColor: "#222",
-    marginTop: -2.5,
-  },
-  pokeCenter: {
-    position: "absolute",
-    top: "50%",
-    left: "50%",
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    backgroundColor: "#FFFFFF",
-    borderWidth: 2.5,
-    borderColor: "#222",
-    marginTop: -6,
-    marginLeft: -6,
+  shutterSpinner: {
+    width: 44,
+    height: 44,
+    alignItems: "center",
+    justifyContent: "center",
   },
 
   label: {

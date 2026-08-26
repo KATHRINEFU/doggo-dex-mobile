@@ -370,7 +370,7 @@ export default function CollectionScreen() {
             <Feather name="search" size={48} color="#94A3B8" />
             <Text style={styles.emptyTitle}>No breeds found</Text>
             <Text style={styles.emptySub}>
-              {search ? "Try a different search." : "Tap the Pokéball to start your collection!"}
+              {search ? "Try a different search." : "Tap the shutter to start your collection!"}
             </Text>
           </View>
         }
