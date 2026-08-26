@@ -127,3 +127,10 @@ uri = "file://attached_assets/appstore/05-profile-1242x2688.jpg"
 type = "image"
 title = "App Store screenshot 5 — Profile (1242×2688)"
 description = "Portrait App Store screenshot in the PawDex style showing My Profile, trainer level, local progress stats, country, username, and account actions."
+
+[[outputs]]
+id = "G09Q_0V1aZ_x_34FLeYbe"
+uri = "file://attached_assets/dog-shutter-icon.png"
+type = "image"
+title = "Approved yellow dog shutter"
+description = "Transparent 1024×1024 version of the supplied aperture, heart/leash, and sparkle icon."
