@@ -5,5 +5,9 @@ export const modules: ModuleMap = {
   "./components/mockups/capture-next-breed.tsx": () => import("../components/mockups/capture-next-breed.tsx"),
   "./components/mockups/climb-the-pack.tsx": () => import("../components/mockups/climb-the-pack.tsx"),
   "./components/mockups/meet-every-breed.tsx": () => import("../components/mockups/meet-every-breed.tsx"),
+  "./components/mockups/dog-shutter/Current.tsx": () => import("../components/mockups/dog-shutter/Current.tsx"),
+  "./components/mockups/dog-shutter/DogTagCapture.tsx": () => import("../components/mockups/dog-shutter/DogTagCapture.tsx"),
+  "./components/mockups/dog-shutter/PawLens.tsx": () => import("../components/mockups/dog-shutter/PawLens.tsx"),
+  "./components/mockups/dog-shutter/SniffScan.tsx": () => import("../components/mockups/dog-shutter/SniffScan.tsx"),
   "./components/mockups/pawdex-vibes/GoldenHourFieldGuide.tsx": () => import("../components/mockups/pawdex-vibes/GoldenHourFieldGuide.tsx")
 };
