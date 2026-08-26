@@ -9,10 +9,9 @@ whatever pixel size is requested, so the same code produces 1284x2778,
 from __future__ import annotations
 
 import os
-import math
 from PIL import Image
 
-from render_lib import Canvas, font, wrap, rgba, mix, linear_gradient, radial_glow, rounded_mask, cover
+from render_lib import Canvas, dog_shutter_icon, font, wrap, rgba, mix, linear_gradient, radial_glow, rounded_mask, cover
 
 BREEDS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sources")
 MOBILE = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "artifacts", "mobile")
@@ -140,51 +139,7 @@ class Phone:
         c.shadow((cx - r, cy - r, cx + r, cy + r), radius=r, blur=self.p(7),
                  color=(0, 0, 0, 120), dy=self.p(5))
 
-        # Draw at 4x then downsample: the compact aperture stays smooth in both
-        # full-size exports and the smaller devices used in the landscape shot.
-        aa = 4
-        icon = Canvas(n * aa, n * aa)
-        d = icon.draw
-
-        def sc(point):
-            return tuple(int(round(value * aa)) for value in point)
-
-        accent = "#FFCB05"
-        navy = "#0A2540"
-        surface = "#F7FAFC"
-        d.ellipse((0, 0, n * aa - 1, n * aa - 1), fill=accent, outline=navy, width=max(1, int(n * aa * 0.03)))
-        d.ellipse(sc((n * 0.13, n * 0.13, n * 0.87, n * 0.87)), fill=surface)
-
-        # Six camera-aperture blades frame the original dog-face mark.
-        center = (r, r)
-        blade = [
-            (-0.22 * n, -0.36 * n),
-            (0.18 * n, -0.36 * n),
-            (0.27 * n, -0.14 * n),
-            (0.08 * n, -0.03 * n),
-            (-0.11 * n, -0.08 * n),
-        ]
-        for step in range(6):
-            angle = math.radians(step * 60)
-            points = []
-            for x, y in blade:
-                points.append(sc((
-                    center[0] + x * math.cos(angle) - y * math.sin(angle),
-                    center[1] + x * math.sin(angle) + y * math.cos(angle),
-                )))
-            d.polygon(points, fill=accent)
-
-        # Ears, face, eyes, and nose establish the same friendly dog mark.
-        face_r = n * 0.16
-        d.ellipse(sc((r - face_r, r - face_r, r + face_r, r + face_r)), fill=navy)
-        d.ellipse(sc((r - n * 0.12, r - n * 0.13, r - n * 0.03, r - n * 0.015)), fill=accent)
-        d.ellipse(sc((r + n * 0.03, r - n * 0.13, r + n * 0.12, r - n * 0.015)), fill=accent)
-        d.ellipse(sc((r - n * 0.105, r - n * 0.07, r + n * 0.105, r + n * 0.12)), fill=accent)
-        d.ellipse(sc((r - n * 0.057, r - n * 0.018, r - n * 0.02, r + n * 0.02)), fill=navy)
-        d.ellipse(sc((r + n * 0.02, r - n * 0.018, r + n * 0.057, r + n * 0.02)), fill=navy)
-        d.ellipse(sc((r - n * 0.032, r + n * 0.035, r + n * 0.032, r + n * 0.09)), fill=surface)
-
-        c.overlay(icon.img.resize((n, n), Image.LANCZOS), cx - r, cy - r)
+        c.overlay(dog_shutter_icon(n), cx - r, cy - r)
 
     # =================================================== SCREEN 1 — SCAN ==
     def scan(self):
