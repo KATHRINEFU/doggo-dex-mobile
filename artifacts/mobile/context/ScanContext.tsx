@@ -18,7 +18,48 @@ import { detectBreedOnDevice } from "@/lib/BreedModel";
 export interface LiveCameraPhoto {
   uri: string;
   base64?: string;
+  width?: number;
+  height?: number;
 }
+
+/** One breed match. A photo can have several (two dogs, or a close call). */
+export interface ScanMatch {
+  breedId: string;
+  breedName: string;
+  confidence: number;
+  description: string;
+}
+
+// Longest side of the image we run detection on. The model only sees
+// 384×384, so 1024 keeps plenty of detail while staying ~150 KB to upload.
+const SCAN_MAX_SIDE = 1024;
+
+/**
+ * Downscale natively before anything touches the pixels in JS.
+ * A raw camera photo is 12–48 MP; decoding that in JS (jpeg-js) needs
+ * 50–200 MB and iOS kills the app. This was the "crash after taking a photo".
+ */
+async function prepareScanImage(asset: LiveCameraPhoto): Promise<string> {
+  const w = asset.width ?? 0;
+  const h = asset.height ?? 0;
+  const alreadySmall = w > 0 && h > 0 && Math.max(w, h) <= SCAN_MAX_SIDE;
+  const actions: ImageManipulator.Action[] = alreadySmall
+    ? []
+    : [{ resize: w >= h ? { width: SCAN_MAX_SIDE } : { height: SCAN_MAX_SIDE } }];
+  const out = await ImageManipulator.manipulateAsync(asset.uri, actions, {
+    compress: 0.85,
+    format: ImageManipulator.SaveFormat.JPEG,
+    base64: true,
+  });
+  if (!out.base64) throw new Error("no base64 from manipulator");
+  return out.base64;
+}
+
+// On-device multi-dog heuristic: the classifier sees the whole photo, so two
+// different dogs split the probability between two breeds.
+const DEVICE_ACCEPT = 0.6;
+const DEVICE_PAIR_MIN_SECOND = 0.25;
+const DEVICE_PAIR_MIN_SUM = 0.7;
 
 interface ScanContextValue {
   openScan: () => void;
@@ -71,6 +112,8 @@ export function ScanProvider({ children }: { children: React.ReactNode }) {
   const [originalUri, setOriginalUri] = useState("");
   const [result, setResult] = useState<DetectBreedResult | null>(null);
   const [matchedBreed, setMatchedBreed] = useState<DogBreed | null>(null);
+  const [matches, setMatches] = useState<ScanMatch[]>([]);
+  const [savedIds, setSavedIds] = useState<string[]>([]);
   const [modalVisible, setModalVisible] = useState(false);
   const [confettiActive, setConfettiActive] = useState(false);
   const [xpMessage, setXpMessage] = useState("");
@@ -81,6 +124,8 @@ export function ScanProvider({ children }: { children: React.ReactNode }) {
   const showError = useCallback((message: string, uri = "") => {
     setResult({ ...ERROR_RESULT, description: message });
     setMatchedBreed(null);
+    setMatches([]);
+    setSavedIds([]);
     setImageUri(uri);
     setDetecting(false);
     setUsingGptFallback(false);
@@ -98,6 +143,7 @@ export function ScanProvider({ children }: { children: React.ReactNode }) {
       description: result.description,
       rarity: matchedBreed.rarity,
     });
+    setSavedIds((prev) => [...prev, result.breedId]);
     try { Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success); } catch {}
     if (isNew) {
       setXpMessage(`+${xpGained} XP · New breed!`);
@@ -114,8 +160,33 @@ export function ScanProvider({ children }: { children: React.ReactNode }) {
         console.error("Leaderboard sync failed:", e);
       }
     }
-    setModalVisible(false);
-  }, [result, matchedBreed, imageUri, originalUri, addDog, recordCollection]);
+    // More than one pup in the photo: keep the card open so they can
+    // tap the next match and collect it too.
+    if (matches.length < 2) setModalVisible(false);
+  }, [result, matchedBreed, imageUri, originalUri, addDog, recordCollection, matches.length]);
+
+  const findBreed = useCallback(
+    (id: string) => (id && allBreeds ? (allBreeds.find((b) => b.id === id) ?? null) : null),
+    [allBreeds],
+  );
+
+  const selectMatch = useCallback(
+    (breedId: string) => {
+      const m = matches.find((x) => x.breedId === breedId);
+      if (!m) return;
+      const breed = findBreed(m.breedId);
+      setResult({
+        isDog: true,
+        breedId: m.breedId,
+        breedName: breed?.name ?? m.breedName,
+        confidence: m.confidence,
+        description: breed?.description ?? m.description,
+      });
+      setMatchedBreed(breed);
+      try { Haptics.selectionAsync(); } catch {}
+    },
+    [matches, findBreed],
+  );
 
   function openScan() {
     if (Platform.OS === "web") {
@@ -164,16 +235,20 @@ export function ScanProvider({ children }: { children: React.ReactNode }) {
       let base64Data: string;
       let displayUri = asset.uri;
 
-      // On native, skip expo-image-manipulator — it can take 10+ seconds on
-      // high-resolution camera photos. Send the picker's base64 directly to the
-      // server, which handles orientation and resizing properly.
-      // Use the file URI for display — NOT the base64 string. Passing a 50MB+
+      // Native: downscale to ≤1024 px natively first (see prepareScanImage).
+      // Use the file URI for display — NOT the base64 string. Passing a big
       // base64 data URI as a React prop chokes the JS bridge and freezes the app.
-      if (Platform.OS !== "web" && asset.base64) {
-        phase = "native-b64";
-        base64Data = asset.base64;
+      if (Platform.OS !== "web") {
+        phase = "downscale";
+        try {
+          base64Data = await prepareScanImage(asset);
+        } catch (e) {
+          console.warn("[DoggoDex] downscale failed", e);
+          showError("Could not read this photo. Please try another one.", pickedUri);
+          return;
+        }
         displayUri = asset.uri; // file:// URI — lightweight, renders fine on native
-        logTiming("native-b64 done (skip manipulator)");
+        logTiming("downscale done");
       } else {
         // Web: resize to 1024 via manipulator for the server API.
         try {
@@ -222,18 +297,31 @@ export function ScanProvider({ children }: { children: React.ReactNode }) {
       setUsingGptFallback(false);
 
       let res: DetectBreedResult | null = null;
+      let found: ScanMatch[] = [];
+      let deviceRan = false;
 
       // Native: try the on-device TFLite model first, but accuracy-first —
-      // only trust it when highly confident; otherwise defer to the server.
+      // only trust it when confident; otherwise defer to the server.
       if (Platform.OS !== "web") {
         try {
           phase = "device-detect";
           const deviceRes = await detectBreedOnDevice(base64Data);
           if (!isActiveScan()) return;
-          // TTA-averaged confidence is better calibrated — accept at 60%+.
-          if (deviceRes && deviceRes.isDog && deviceRes.confidence >= 0.6) {
-            res = deviceRes as unknown as DetectBreedResult;
-            logTiming("detect done (on-device)");
+          deviceRan = !!deviceRes;
+          const cands = (deviceRes?.candidates ?? []).filter((c) => !!c.breedId);
+          const [first, second] = cands;
+          const confidentSingle = !!first && first.confidence >= DEVICE_ACCEPT;
+          // Two breeds sharing the vote → most likely two different dogs.
+          const likelyPair =
+            !!first && !!second &&
+            second.confidence >= DEVICE_PAIR_MIN_SECOND &&
+            first.confidence + second.confidence >= DEVICE_PAIR_MIN_SUM;
+          if (deviceRes?.isDog && first && (confidentSingle || likelyPair)) {
+            found = cands
+              .filter((c) => c === first || c.confidence >= DEVICE_PAIR_MIN_SECOND)
+              .map((c) => ({ ...c, description: `Looks like a ${c.breedName}!` }));
+            res = { isDog: true, ...found[0] } as DetectBreedResult;
+            logTiming(`detect done (on-device, ${found.length} match)`);
           }
         } catch {
           // fall through to server
@@ -246,7 +334,13 @@ export function ScanProvider({ children }: { children: React.ReactNode }) {
           phase = "detect";
           setUsingGptFallback(true);
           res = await detectMutation.mutateAsync({
-            data: { imageBase64: base64Data, mimeType: "image/jpeg" },
+            // skipModel: the phone already ran the same breed model, so the
+            // server goes straight to the deeper check instead of repeating it.
+            data: {
+              imageBase64: base64Data,
+              mimeType: "image/jpeg",
+              ...(deviceRan ? { skipModel: true } : {}),
+            } as { imageBase64: string; mimeType: string },
           });
           if (!isActiveScan()) return;
           logTiming("detect done (server)");
@@ -274,13 +368,28 @@ export function ScanProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (!isActiveScan()) return;
-      setResult(res);
 
-      const found =
-        res.breedId && allBreeds
-          ? (allBreeds.find((b) => b.id === res.breedId) ?? null)
-          : null;
-      setMatchedBreed(found);
+      if (found.length === 0 && res.isDog) {
+        const others = ((res as { others?: ScanMatch[] }).others ?? []).filter((o) => !!o.breedId);
+        found = [res as ScanMatch, ...others].filter(
+          (m, i, arr) => arr.findIndex((x) => x.breedId === m.breedId) === i,
+        );
+      }
+      // Show the Dex's own breed name/description (model labels are raw).
+      const primaryBreed = findBreed(res.breedId ?? "");
+      setResult(
+        primaryBreed
+          ? { ...res, breedName: primaryBreed.name, description: res.description || primaryBreed.description }
+          : res,
+      );
+      setMatchedBreed(primaryBreed);
+      setMatches(
+        found.map((m) => {
+          const b = findBreed(m.breedId);
+          return b ? { ...m, breedName: b.name } : m;
+        }),
+      );
+      setSavedIds([]);
       logTiming("result ready");
 
       setDetecting(false);
@@ -317,7 +426,7 @@ export function ScanProvider({ children }: { children: React.ReactNode }) {
         const picked = await ImagePicker.launchCameraAsync({
           mediaTypes: "images",
           quality: 0.85,
-          base64: true,
+          base64: Platform.OS === "web",
           ...editOptions,
         });
         if (picked.canceled || !picked.assets?.[0]) return;
@@ -325,6 +434,8 @@ export function ScanProvider({ children }: { children: React.ReactNode }) {
         await processImage({
           uri: picked.assets[0].uri,
           base64: picked.assets[0].base64 ?? undefined,
+          width: picked.assets[0].width,
+          height: picked.assets[0].height,
         });
       } else {
         const { granted } = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -335,7 +446,7 @@ export function ScanProvider({ children }: { children: React.ReactNode }) {
         const picked = await ImagePicker.launchImageLibraryAsync({
           mediaTypes: "images",
           quality: 0.85,
-          base64: true,
+          base64: Platform.OS === "web",
           ...editOptions,
         });
         if (picked.canceled || !picked.assets?.[0]) return;
@@ -343,6 +454,8 @@ export function ScanProvider({ children }: { children: React.ReactNode }) {
         await processImage({
           uri: picked.assets[0].uri,
           base64: picked.assets[0].base64 ?? undefined,
+          width: picked.assets[0].width,
+          height: picked.assets[0].height,
         });
       }
     } catch (err) {
@@ -399,6 +512,9 @@ export function ScanProvider({ children }: { children: React.ReactNode }) {
         breed={matchedBreed}
         imageUri={imageUri}
         alreadyCollected={result ? isCollected(result.breedId ?? "") : false}
+        matches={matches}
+        savedIds={savedIds}
+        onSelectMatch={selectMatch}
         onCollect={handleCollect}
         onClose={() => setModalVisible(false)}
       />

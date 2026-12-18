@@ -161,12 +161,16 @@ export default function HomeScreen() {
 
     const capture = async (): Promise<LiveCameraPhoto | undefined> => {
       if (!cameraPermission?.granted || !cameraReady || !cameraRef.current) return undefined;
+      // No base64 here: a full-res photo as base64 is 5–15 MB pushed through
+      // the JS bridge. ScanContext downsizes from the file natively instead.
       const photo = await cameraRef.current.takePictureAsync({
         quality: 0.85,
-        base64: true,
+        base64: false,
         skipProcessing: false,
       });
-      return photo?.uri ? { uri: photo.uri, base64: photo.base64 } : undefined;
+      return photo?.uri
+        ? { uri: photo.uri, width: photo.width, height: photo.height }
+        : undefined;
     };
 
     return registerCameraCapture(capture);

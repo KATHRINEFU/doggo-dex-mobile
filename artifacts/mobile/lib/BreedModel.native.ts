@@ -20,8 +20,9 @@
  *   ─────────────────────────────────────────
  *   Total (warm)                  ~150–450 ms  → well under 2 s
  *
- * Key: ScanContext no longer calls expo-image-manipulator on native (was 10+ s).
- * Instead it passes picker base64 directly; decodeJpegToRgbFloat32 resizes here.
+ * Key: ScanContext downsizes every photo to ≤1024 px natively (expo-image-manipulator,
+ * ~100–300 ms) BEFORE we decode here. Decoding a full-res 12–48 MP photo in JS
+ * needs 50–200 MB and was getting the app killed by iOS right after a capture.
  *
  * Note: float16 model (~43 MB) gives better ANE utilisation; current model is
  * float32 (78 MB) which Core ML still accelerates but some ops may fall to CPU.
@@ -44,6 +45,10 @@ let modelLoadPromise: Promise<void> | null = null;
 
 const TFLITE_CONFIDENCE_THRESHOLD = 0.35;
 const INPUT_SIZE = 384;
+// ScanContext downsizes photos to ≤1024 px (~0.8 MP) before calling us.
+const MAX_DECODE_MP = 4;
+// A second breed above this share of probability is offered as "another match".
+const CANDIDATE_MIN_CONFIDENCE = 0.15;
 // Derived from labels.json so a retrained model with more classes works
 // without code changes (model output length must match labels length).
 const NUM_CLASSES = LABELS.length;
@@ -60,12 +65,20 @@ function prettifyBreedName(raw: string): string {
     .join("-");
 }
 
+export interface BreedCandidate {
+  breedId: string;
+  breedName: string;
+  confidence: number;
+}
+
 export interface BreedPrediction {
   isDog: boolean;
   breedId: string;
   breedName: string;
   confidence: number;
   description: string;
+  /** Top distinct Doggo Dex breeds (best first). Used for multi-dog photos. */
+  candidates?: BreedCandidate[];
   timingMs?: {
     decode: number;
     inference: number;
@@ -192,6 +205,10 @@ function decodeJpegToRgbFloat32(base64: string): Float32Array {
   const decoded = jpeg.decode(bytes, {
     useTArray: true,
     formatAsRGBA: true,
+    // Safety net: decoding a full-res 12–48 MP photo in JS allocates 50–200 MB
+    // and gets the app killed by iOS. Refuse (throws → server path) instead.
+    maxResolutionInMP: MAX_DECODE_MP,
+    maxMemoryUsageInMB: 64,
   });
 
   const { width, height, data } = decoded;
@@ -304,31 +321,39 @@ export async function detectBreedOnDevice(
     for (let i = 0; i < NUM_CLASSES; i++) {
       probs[i] = (probsA[i] + probsB[i]) / 2;
     }
-    let bestIdx = 0;
-    let bestScore = probs[0];
-    for (let i = 1; i < NUM_CLASSES; i++) {
-      if (probs[i] > bestScore) {
-        bestScore = probs[i];
-        bestIdx = i;
-      }
+    // Rank all 120 classes, then collapse to distinct Doggo Dex breeds
+    // (e.g. toy + standard poodle both map to "poodle", so sum them).
+    const byId = new Map<string, BreedCandidate>();
+    for (let i = 0; i < NUM_CLASSES; i++) {
+      const id = INDEX_TO_ID[i];
+      if (!id) continue;
+      const prev = byId.get(id);
+      if (prev) prev.confidence += probs[i];
+      else byId.set(id, { breedId: id, breedName: prettifyBreedName(LABELS[i] ?? id), confidence: probs[i] });
     }
+    const ranked = [...byId.values()].sort((a, b) => b.confidence - a.confidence);
+    const top = ranked[0];
 
     const totalMs = Date.now() - tTotal;
     console.log(
       `[BreedModel] decode=${decodeMs}ms  infer=${inferMs}ms  total=${totalMs}ms` +
-      `  top1=${LABELS[bestIdx]}  conf=${(bestScore * 100).toFixed(1)}%`,
+      `  top=${ranked.slice(0, 3).map((c) => `${c.breedId}:${(c.confidence * 100).toFixed(0)}%`).join(" ")}`,
     );
 
-    const confidence = bestScore;
+    const confidence = top?.confidence ?? 0;
     const isDog = confidence > TFLITE_CONFIDENCE_THRESHOLD;
-    const breedId = INDEX_TO_ID[bestIdx] ?? "";
-    const breedName = prettifyBreedName(LABELS[bestIdx] ?? "Unknown");
+    const breedId = top?.breedId ?? "";
+    const breedName = top?.breedName ?? "Unknown";
+    const candidates = ranked
+      .slice(0, 3)
+      .filter((c, i) => i === 0 || c.confidence >= CANDIDATE_MIN_CONFIDENCE);
 
     return {
       isDog,
       breedId,
       breedName,
       confidence,
+      candidates,
       description: isDog
         ? `Looks like a ${breedName}!`
         : "No dog detected in this image.",

@@ -48,7 +48,9 @@ async function callHFSpaceInference(imageBase64: string): Promise<TFLiteResult |
       "x-api-key": HF_INFERENCE_API_KEY,
     },
     body: JSON.stringify({ imageBase64 }),
-    signal: AbortSignal.timeout(10000),
+    // Free HF Spaces sleep when idle and can take 30 s+ to wake. Don't let a
+    // cold Space eat the whole scan budget — give up fast and move on.
+    signal: AbortSignal.timeout(5000),
   });
   if (!res.ok) {
     const text = await res.text().catch(() => "");
@@ -1538,13 +1540,64 @@ router.get("/dogs/breeds/:id", (req, res) => {
   return res.json(breed);
 });
 
+/* ── Breed name → Dex entry ─────────────────────────────────────── */
+
+const normName = (s: string) =>
+  s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, " ").trim();
+
+// Common alternate names the vision model uses.
+const BREED_ALIASES: Record<string, string> = {
+  "english bulldog": "bulldog", "british bulldog": "bulldog",
+  "german shorthaired pointer": "german-shorthaired-pointer",
+  "doberman": "doberman-pinscher", "dobermann": "doberman-pinscher",
+  "corgi": "welsh-corgi-pembroke", "pembroke corgi": "welsh-corgi-pembroke",
+  "cardigan corgi": "welsh-corgi-cardigan", "husky": "siberian-husky",
+  "malamute": "alaskan-malamute", "shih tzu": "shih-tzu", "lhasa": "lhasa-apso",
+  "pekinese": "pekingese", "xolo": "xoloitzcuintli", "mexican hairless dog": "xoloitzcuintli",
+  "toy poodle": "poodle", "miniature poodle": "poodle", "standard poodle": "poodle",
+  "brittany spaniel": "brittany", "basset": "basset-hound", "kelpie": "australian-kelpie",
+  "westie": "west-highland-white-terrier", "yorkie": "yorkshire-terrier",
+  "staffy": "staffordshire-bull-terrier", "amstaff": "american-staffordshire-terrier",
+  "pit bull": "american-staffordshire-terrier", "american pit bull terrier": "american-staffordshire-terrier",
+  "wheaten terrier": "soft-coated-wheaten-terrier", "fox terrier": "wire-fox-terrier",
+  "jindo": "korean-jindo", "tolling retriever": "nova-scotia-duck-tolling-retriever",
+  "cavalier": "cavalier-king-charles-spaniel", "king charles spaniel": "cavalier-king-charles-spaniel",
+  "sheltie": "shetland-sheepdog", "frenchie": "french-bulldog", "lab": "labrador-retriever",
+  "labrador": "labrador-retriever", "golden": "golden-retriever", "aussie": "australian-shepherd",
+};
+
+function matchBreedByName(raw: string) {
+  const n = normName(raw);
+  if (!n) return undefined;
+  const byId = (id: string) => DOG_BREEDS.find((b) => b.id === id);
+  // 1. exact name / id / alias
+  const exact = DOG_BREEDS.find((b) => normName(b.name) === n || b.id.replace(/-/g, " ") === n);
+  if (exact) return exact;
+  if (BREED_ALIASES[n]) return byId(BREED_ALIASES[n]);
+  // 2. "Golden Retriever mix" etc: the longest Dex name contained in the answer.
+  //    (Longest wins so "Bull Terrier" isn't swallowed by "Miniature Bull Terrier".)
+  let best: (typeof DOG_BREEDS)[number] | undefined;
+  for (const b of DOG_BREEDS) {
+    const bn = normName(b.name);
+    if (` ${n} `.includes(` ${bn} `) && (!best || bn.length > normName(best.name).length)) best = b;
+  }
+  if (best) return best;
+  for (const [alias, id] of Object.entries(BREED_ALIASES)) {
+    if (` ${n} `.includes(` ${alias} `)) return byId(id);
+  }
+  return undefined;
+}
+
 /* ── POST /dogs/detect — image-based breed detection ───────────── */
 
 router.post("/dogs/detect", async (req, res) => {
   const startTime = Date.now();
-  let { imageBase64, mimeType = "image/jpeg" } = req.body as {
+  let { imageBase64, mimeType = "image/jpeg", skipModel = false } = req.body as {
     imageBase64: string;
     mimeType?: string;
+    /** The phone already ran the same breed model and wasn't sure — skip straight to stage 2. */
+    skipModel?: boolean;
   };
 
   if (!imageBase64) {
@@ -1610,7 +1663,9 @@ router.post("/dogs/detect", async (req, res) => {
   // ============================================================
   let tfliteResult: TFLiteResult | null = null;
   const t1 = Date.now();
-  try {
+  if (skipModel) {
+    req.log?.info("stage 1 skipped (already ran on device)");
+  } else try {
     if (HF_SPACE_URL) {
       tfliteResult = await callHFSpaceInference(jpegBase64);
       req.log?.info({
@@ -1692,12 +1747,12 @@ router.post("/dogs/detect", async (req, res) => {
                   text: `You are a dog breed expert. Analyze this image and respond with JSON only (no markdown).
 
 If there is NO dog in the image, respond with exactly:
-{"isDog": false, "breedName": "", "confidence": 0, "description": "No dog detected in this image."}
+{"isDog": false, "dogs": []}
 
-If there IS a dog, identify its breed and respond with:
-{"isDog": true, "breedName": "<breed name>", "confidence": <0.0-1.0>, "description": "<one fun sentence about this breed>"}
+If there are dogs, list each different dog (max 3, most prominent first):
+{"isDog": true, "dogs": [{"breedName": "<breed name>", "confidence": <0.0-1.0>, "description": "<one fun sentence about this breed>"}]}
 
-Be specific with breed names. For mixed breeds, list the most likely breeds. Confidence should reflect how certain you are.`,
+Use standard AKC/FCI breed names. For a mixed breed, give the single most likely breed. Confidence should reflect how certain you are.`,
               },
             ],
           },
@@ -1727,11 +1782,14 @@ Be specific with breed names. For mixed breeds, list the most likely breeds. Con
         content = content.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
       }
 
+      type GptDog = { breedName: string; confidence: number; description: string };
       let parsed: {
         isDog: boolean;
-        breedName: string;
-        confidence: number;
-        description: string;
+        dogs?: GptDog[];
+        // legacy single-dog shape
+        breedName?: string;
+        confidence?: number;
+        description?: string;
       };
 
       try {
@@ -1747,34 +1805,41 @@ Be specific with breed names. For mixed breeds, list the most likely breeds. Con
         });
       }
 
-      if (!parsed.isDog) {
+      const dogs: GptDog[] = (parsed.dogs ?? (parsed.breedName
+        ? [{ breedName: parsed.breedName, confidence: parsed.confidence ?? 0, description: parsed.description ?? "" }]
+        : [])).filter((d) => d && typeof d.breedName === "string" && d.breedName.trim());
+
+      if (!parsed.isDog || dogs.length === 0) {
         return res.json({
           isDog: false,
           breedId: "",
           breedName: "",
           confidence: 0,
-          description: parsed.description ?? "No dog detected.",
+          description: "No dog detected in this image.",
         });
       }
 
-      const detectedName = parsed.breedName.toLowerCase();
-      const matched = DOG_BREEDS.find((b) => {
-        return (
-          b.name.toLowerCase() === detectedName ||
-          b.name.toLowerCase().includes(detectedName) ||
-          detectedName.includes(b.name.toLowerCase()) ||
-          b.id.replace(/-/g, " ") === detectedName
-        );
+      const results = dogs.slice(0, 3).map((d) => {
+        const matched = matchBreedByName(d.breedName);
+        return {
+          isDog: true,
+          breedId: matched?.id ?? "",
+          breedName: matched?.name ?? d.breedName,
+          confidence: Number(d.confidence) || 0,
+          description: d.description || matched?.description || "",
+        };
       });
+      // Prefer a match that's actually in the Dex as the headline result.
+      results.sort((a, b) => Number(!!b.breedId) - Number(!!a.breedId));
+      const [primary, ...rest] = results;
+      const others = rest.filter((r, i) => r.breedId && r.breedId !== primary.breedId &&
+        rest.findIndex((x) => x.breedId === r.breedId) === i);
 
       const totalMs = Date.now() - startTime;
-      req.log?.info({ totalMs, source: "gpt" }, "detect complete");
+      req.log?.info({ totalMs, source: "gpt", dogs: results.length }, "detect complete");
       return res.json({
-        isDog: true,
-        breedId: matched?.id ?? "",
-        breedName: parsed.breedName,
-        confidence: parsed.confidence,
-        description: parsed.description,
+        ...primary,
+        others,
         source: "gpt",
       });
     } catch (err) {

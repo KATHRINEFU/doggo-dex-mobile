@@ -21,6 +21,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useColors } from "@/hooks/useColors";
 import { LiquidGlass } from "@/components/LiquidGlass";
 import type { DogBreed, DetectBreedResult } from "@workspace/api-client-react";
+import type { ScanMatch } from "@/context/ScanContext";
 
 interface Props {
   visible: boolean;
@@ -28,6 +29,11 @@ interface Props {
   breed: DogBreed | null;
   imageUri: string;
   alreadyCollected: boolean;
+  /** All breed matches in the photo (2+ when there's more than one pup). */
+  matches?: ScanMatch[];
+  /** Matches already saved from this photo. */
+  savedIds?: string[];
+  onSelectMatch?: (breedId: string) => void;
   onCollect: () => void;
   onClose: () => void;
 }
@@ -71,6 +77,9 @@ export function DetectionResultModal({
   breed,
   imageUri,
   alreadyCollected,
+  matches = [],
+  savedIds = [],
+  onSelectMatch,
   onCollect,
   onClose,
 }: Props) {
@@ -98,7 +107,9 @@ export function DetectionResultModal({
   if (!result) return null;
 
   const rarityColor = breed ? (RARITY_COLORS[breed.rarity] ?? colors.primary) : colors.primary;
+  const justSaved = !!result.breedId && savedIds.includes(result.breedId);
   const isNewBreed = result.isDog && !!result.breedId && !!breed && !alreadyCollected;
+  const showMatches = result.isDog && matches.length > 1;
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
@@ -171,6 +182,44 @@ export function DetectionResultModal({
                   </Text>
                 </View>
               </View>
+
+              {/* ── Multi-pup picker ──────────────────────────── */}
+              {showMatches && (
+                <View style={styles.matchesWrap}>
+                  <Text style={[styles.matchesLabel, { color: colors.mutedForeground }]}>
+                    More than one pup? Tap to switch
+                  </Text>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.matchesRow}>
+                    {matches.map((m) => {
+                      const active = m.breedId === result.breedId;
+                      const saved = savedIds.includes(m.breedId);
+                      return (
+                        <TouchableOpacity
+                          key={m.breedId}
+                          onPress={() => onSelectMatch?.(m.breedId)}
+                          activeOpacity={0.8}
+                          style={[
+                            styles.matchChip,
+                            active
+                              ? { backgroundColor: rarityColor, borderColor: rarityColor }
+                              : { backgroundColor: `${colors.primary}10`, borderColor: `${colors.primary}30` },
+                          ]}
+                        >
+                          {saved && (
+                            <Feather name="check" size={13} color={active ? "#fff" : colors.primary} />
+                          )}
+                          <Text
+                            numberOfLines={1}
+                            style={[styles.matchChipText, { color: active ? "#fff" : colors.foreground }]}
+                          >
+                            {m.breedName}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </ScrollView>
+                </View>
+              )}
 
               {/* ── Dex entry cards (Liquid Glass) ───────────── */}
               {breed && (
@@ -261,6 +310,18 @@ export function DetectionResultModal({
                   <Feather name="help-circle" size={20} color={colors.mutedForeground} />
                   <Text style={[styles.bannerText, { color: colors.foreground }]}>
                     Breed not in our database yet
+                  </Text>
+                </View>
+              ) : justSaved ? (
+                <View
+                  style={[
+                    styles.bannerRow,
+                    { backgroundColor: `${rarityColor}14`, borderRadius: 14, justifyContent: "center" },
+                  ]}
+                >
+                  <Feather name="check-circle" size={20} color={rarityColor} />
+                  <Text style={[styles.bannerText, { color: colors.foreground }]}>
+                    Saved! Tap another pup above
                   </Text>
                 </View>
               ) : (
@@ -424,6 +485,25 @@ const styles = StyleSheet.create({
   },
   confText: { fontFamily: "Inter_600SemiBold", fontSize: 13 },
   dexRow: { flexDirection: "row", gap: 7, marginBottom: 10 },
+  matchesWrap: { marginTop: -4, marginBottom: 14, gap: 8 },
+  matchesLabel: {
+    fontFamily: "Inter_500Medium",
+    fontSize: 10,
+    textTransform: "uppercase",
+    letterSpacing: 0.6,
+  },
+  matchesRow: { gap: 8, paddingRight: 4 },
+  matchChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+    borderWidth: 1,
+    maxWidth: 220,
+  },
+  matchChipText: { fontFamily: "Inter_600SemiBold", fontSize: 13 },
   ratingChipsRow: {
     flexDirection: "row",
     gap: 7,
