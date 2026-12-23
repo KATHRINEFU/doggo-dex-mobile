@@ -34,7 +34,12 @@ const TFLITE_WORKER = path.join(__dirname, "ml/tflite_worker.py");
 // everything else falls through to GPT Vision.
 const TFLITE_CONFIDENCE_THRESHOLD = 0.75;
 
-// Hugging Face Space inference endpoint (optional — falls back to local TFLite if unset)
+// Running the breed model on the server needs python3, tflite and ~1 GB of RAM.
+// The phone already runs the same model, so this is off unless asked for; without
+// it, /dogs/detect goes straight to the vision fallback.
+const LOCAL_MODEL_ENABLED = process.env["LOCAL_BREED_MODEL"] === "on";
+
+// Hugging Face Space inference endpoint (optional — takes the place of the local model)
 const HF_SPACE_URL = process.env["HF_SPACE_URL"];
 const HF_INFERENCE_API_KEY = process.env["HF_INFERENCE_API_KEY"] ?? "";
 
@@ -160,13 +165,13 @@ class TFLiteWorker {
   }
 }
 
-const tfliteWorker = new TFLiteWorker();
+const tfliteWorker = LOCAL_MODEL_ENABLED && !HF_SPACE_URL ? new TFLiteWorker() : null;
 
 /**
  * Run TFLite inference via the persistent worker.
  */
 function runTFLiteInference(imageBase64: string): Promise<TFLiteResult | null> {
-  return tfliteWorker.infer(imageBase64);
+  return tfliteWorker ? tfliteWorker.infer(imageBase64) : Promise.resolve(null);
 }
 
 const IMGS = {
@@ -1663,8 +1668,8 @@ router.post("/dogs/detect", async (req, res) => {
   // ============================================================
   let tfliteResult: TFLiteResult | null = null;
   const t1 = Date.now();
-  if (skipModel) {
-    req.log?.info("stage 1 skipped (already ran on device)");
+  if (skipModel || (!HF_SPACE_URL && !tfliteWorker)) {
+    req.log?.info({ skipModel }, "stage 1 skipped");
   } else try {
     if (HF_SPACE_URL) {
       tfliteResult = await callHFSpaceInference(jpegBase64);

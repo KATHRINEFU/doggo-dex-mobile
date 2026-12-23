@@ -1,57 +1,21 @@
 import { db, badgeShareImagesTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import {
-  ObjectNotFoundError,
-  ObjectStorageService,
-  objectStorageClient,
+  deleteObject,
+  deleteObjectsUnder,
+  isObjectStorageConfigured,
 } from "../lib/objectStorage";
 import { getClerkIdHash } from "./accountDeletionGuard";
 
-const objectStorage = new ObjectStorageService();
-
-function getPrivateStorageLocation(): {
-  bucketName: string;
-  privatePrefix: string;
-} {
-  const privateDir = objectStorage
-    .getPrivateObjectDir()
-    .replace(/^\/+|\/+$/g, "");
-  const [bucketName, ...prefixParts] = privateDir.split("/");
-  return {
-    bucketName,
-    privatePrefix: prefixParts.join("/"),
-  };
-}
-
-export function getBadgeShareStorageTarget(
+export function getBadgeShareObjectPath(
   clerkId: string,
   badgeId: string,
-): {
-  bucketName: string;
-  objectName: string;
-  objectPath: string;
-} {
-  const { bucketName, privatePrefix } = getPrivateStorageLocation();
-  const userHash = getClerkIdHash(clerkId);
-  const badgeHash = getClerkIdHash(badgeId);
-  const entityId = `badge-shares/${userHash}/${badgeHash}.png`;
-  const objectName = [privatePrefix, entityId].filter(Boolean).join("/");
-
-  return {
-    bucketName,
-    objectName,
-    objectPath: `/objects/${entityId}`,
-  };
+): string {
+  return `/objects/badge-shares/${getClerkIdHash(clerkId)}/${getClerkIdHash(badgeId)}.png`;
 }
 
 export async function deleteBadgeShareObject(objectPath: string): Promise<void> {
-  try {
-    const file = await objectStorage.getObjectEntityFile(objectPath);
-    await file.delete({ ignoreNotFound: true });
-  } catch (err) {
-    if (err instanceof ObjectNotFoundError) return;
-    throw err;
-  }
+  await deleteObject(objectPath);
 }
 
 /**
@@ -72,23 +36,12 @@ export async function deleteBadgeSharesForUser(clerkId: string): Promise<void> {
     ),
   );
 
-  const { bucketName, privatePrefix } = getPrivateStorageLocation();
-  const userPrefix = [
-    privatePrefix,
-    "badge-shares",
-    getClerkIdHash(clerkId),
-    "",
-  ]
-    .filter((part, index, parts) => part.length > 0 || index === parts.length - 1)
-    .join("/");
-  const [userFiles] = await objectStorageClient
-    .bucket(bucketName)
-    .getFiles({ prefix: userPrefix });
-
-  await Promise.all([
-    ...objectPaths.map(deleteBadgeShareObject),
-    ...userFiles.map((file) => file.delete({ ignoreNotFound: true })),
-  ]);
+  // With no bucket configured no image can have been stored, so an account
+  // that has none must still be deletable.
+  if (objectPaths.length > 0 || isObjectStorageConfigured()) {
+    await Promise.all(objectPaths.map(deleteBadgeShareObject));
+    await deleteObjectsUnder(`/objects/badge-shares/${getClerkIdHash(clerkId)}/`);
+  }
   await db
     .delete(badgeShareImagesTable)
     .where(eq(badgeShareImagesTable.clerkId, clerkId));

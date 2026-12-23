@@ -1,3 +1,5 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import express, { type Express } from "express";
 import cors from "cors";
 import pinoHttp from "pino-http";
@@ -36,6 +38,22 @@ app.use(express.urlencoded({ extended: true, limit: "20mb" }));
 // It must run before Clerk middleware so the API can report readiness even
 // when production Clerk configuration is unavailable during startup.
 app.use("/api", healthRouter);
+
+// doggodexapp.com serves the website (including the App Store privacy policy
+// page) from the same host as the API. Everything outside /api is the built site.
+const siteDir = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "../../doggodex-home/dist/public",
+);
+app.use(express.static(siteDir));
+app.use((req, res, next) => {
+  if (req.method !== "GET" || req.path === "/api" || req.path.startsWith("/api/")) {
+    return next();
+  }
+  res.sendFile("index.html", { root: siteDir }, (err) => {
+    if (err) next(err);
+  });
+});
 
 // External Clerk instance: keys come straight from CLERK_PUBLISHABLE_KEY /
 // CLERK_SECRET_KEY env vars — no host-based key rewriting or FAPI proxying.

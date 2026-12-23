@@ -4,15 +4,11 @@ import OpenAI from "openai";
 import { db } from "@workspace/db";
 import { badgeShareImagesTable } from "@workspace/db";
 import { and, eq } from "drizzle-orm";
-import {
-  ObjectNotFoundError,
-  ObjectStorageService,
-  objectStorageClient,
-} from "../lib/objectStorage";
+import { getObject, putObject } from "../lib/objectStorage";
 import { logger } from "../lib/logger";
 import {
   deleteBadgeShareObject,
-  getBadgeShareStorageTarget,
+  getBadgeShareObjectPath,
 } from "../services/badgeShareCleanup";
 import {
   AccountDeletionInProgressError,
@@ -31,7 +27,6 @@ const router = Router();
  */
 
 const FEATURED_BREEDS = 10;
-const objectStorage = new ObjectStorageService();
 
 function buildPrompt(breedNames: string[], totalCollected: number) {
   const breedList = breedNames.map((name) => `- ${name}`).join("\n");
@@ -82,14 +77,8 @@ async function uploadPng(
   clerkId: string,
   badgeId: string,
 ): Promise<string> {
-  const { bucketName, objectName, objectPath } =
-    getBadgeShareStorageTarget(clerkId, badgeId);
-
-  await objectStorageClient
-    .bucket(bucketName)
-    .file(objectName)
-    .save(buffer, { contentType: "image/png" });
-
+  const objectPath = getBadgeShareObjectPath(clerkId, badgeId);
+  await putObject(objectPath, buffer, "image/png");
   return objectPath;
 }
 
@@ -394,25 +383,23 @@ router.get("/badge-image/:badgeId/file", async (req, res) => {
       return res.status(404).json({ error: "not_found", message: "Image is not ready yet." });
     }
 
-    const file = await objectStorage.getObjectEntityFile(objectPath);
-    const [metadata] = await file.getMetadata();
-    res.setHeader("Content-Type", (metadata.contentType as string) ?? "image/png");
-    if (metadata.size) res.setHeader("Content-Length", String(metadata.size));
+    const image = await getObject(objectPath);
+    if (!image) {
+      return res.status(404).json({ error: "not_found", message: "Image is no longer available." });
+    }
+    res.setHeader("Content-Type", image.contentType ?? "image/png");
+    if (image.size) res.setHeader("Content-Length", String(image.size));
     res.setHeader("Cache-Control", "private, max-age=3600");
 
-    file
-      .createReadStream()
+    image.stream
       .on("error", (err: unknown) => {
         req.log?.error({ err }, "Badge image stream failed");
         if (!res.headersSent) res.status(500).end();
-        else res.end();
+        else res.destroy();
       })
       .pipe(res);
     return;
   } catch (err) {
-    if (err instanceof ObjectNotFoundError) {
-      return res.status(404).json({ error: "not_found", message: "Image is no longer available." });
-    }
     req.log?.error({ err }, "Failed to serve badge image");
     return res.status(500).json({ error: "server_error", message: "Could not load the image." });
   }
