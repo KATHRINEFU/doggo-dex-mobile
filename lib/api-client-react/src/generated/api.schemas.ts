@@ -125,6 +125,18 @@ export interface CollectRequest {
      * @maximum 1000
      */
   xpDelta?: number;
+  /**
+     * Breeds collected on this phone, including this one
+     * @minimum 0
+     * @maximum 500
+     */
+  totalCount?: number;
+  /**
+     * XP on this phone, including this collect
+     * @minimum 0
+     * @maximum 100000
+     */
+  totalXp?: number;
 }
 
 export interface SuccessResponse {

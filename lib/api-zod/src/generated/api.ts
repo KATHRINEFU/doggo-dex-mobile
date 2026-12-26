@@ -208,10 +208,18 @@ export const recordCollectionBodyXpDeltaDefault = 10;
 export const recordCollectionBodyXpDeltaMin = 0;
 export const recordCollectionBodyXpDeltaMax = 1000;
 
+export const recordCollectionBodyTotalCountMin = 0;
+export const recordCollectionBodyTotalCountMax = 500;
+
+export const recordCollectionBodyTotalXpMin = 0;
+export const recordCollectionBodyTotalXpMax = 100000;
+
 
 
 export const RecordCollectionBody = zod.object({
-  "xpDelta": zod.number().min(recordCollectionBodyXpDeltaMin).max(recordCollectionBodyXpDeltaMax).default(recordCollectionBodyXpDeltaDefault)
+  "xpDelta": zod.number().min(recordCollectionBodyXpDeltaMin).max(recordCollectionBodyXpDeltaMax).default(recordCollectionBodyXpDeltaDefault),
+  "totalCount": zod.number().min(recordCollectionBodyTotalCountMin).max(recordCollectionBodyTotalCountMax).optional().describe('Breeds collected on this phone, including this one'),
+  "totalXp": zod.number().min(recordCollectionBodyTotalXpMin).max(recordCollectionBodyTotalXpMax).optional().describe('XP on this phone, including this collect')
 })
 
 export const RecordCollectionResponse = zod.object({

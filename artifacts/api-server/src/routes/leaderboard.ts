@@ -2,7 +2,7 @@ import { Router } from "express";
 import { clerkClient, getAuth } from "@clerk/express";
 import { db } from "@workspace/db";
 import { usersTable } from "@workspace/db";
-import { eq, desc, sql, and } from "drizzle-orm";
+import { eq, ne, desc, sql, and } from "drizzle-orm";
 import { deleteBadgeSharesForUser } from "../services/badgeShareCleanup";
 import {
   AccountDeletionInProgressError,
@@ -19,6 +19,15 @@ function isValidUrl(s: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** Upper bounds for the totals the app reports, well above the full Dex. */
+const MAX_TOTAL_COUNT = 500;
+const MAX_TOTAL_XP = 100_000;
+
+function clampTotal(value: unknown, max: number): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return 0;
+  return Math.max(0, Math.min(max, Math.trunc(value)));
 }
 
 function isClerkNotFoundError(err: unknown): boolean {
@@ -151,6 +160,11 @@ router.get("/users/me", async (req, res) => {
       return res.json(null);
     }
     const u = rows[0];
+    // Row created by a collect before the user picked a country: the app
+    // treats a null profile as "not set up yet", so keep reporting it that way.
+    if (!u.country) {
+      return res.json(null);
+    }
     return res.json({
       username: u.username,
       displayName: u.displayName ?? null,
@@ -237,6 +251,13 @@ router.patch("/users/display-name", async (req, res) => {
 /**
  * POST /users/collect
  * Increments a user's collection count and XP after they scan a new breed.
+ *
+ * If the user has not picked a country yet there is no profile row, so one is
+ * created with an empty country. It stays off the leaderboard and /users/me
+ * until /users/sync fills it in, but its counts are kept.
+ *
+ * Newer app versions also send the phone's own totals. The phone is the source
+ * of truth, so they catch up any collects that never reached the server.
  */
 router.post("/users/collect", async (req, res) => {
   const auth = getAuth(req);
@@ -247,19 +268,30 @@ router.post("/users/collect", async (req, res) => {
 
   let xpDelta = 10;
   if (req.body && typeof req.body.xpDelta === "number") {
-    xpDelta = Math.max(0, Math.min(1000, req.body.xpDelta));
+    xpDelta = Math.max(0, Math.min(1000, Math.trunc(req.body.xpDelta) || 0));
   }
+  const totalCount = clampTotal(req.body?.totalCount, MAX_TOTAL_COUNT);
+  const totalXp = clampTotal(req.body?.totalXp, MAX_TOTAL_XP);
 
   try {
     await withAccountWriteLock(clerkId, (tx) =>
       tx
-        .update(usersTable)
-        .set({
-          collectionCount: sql`${usersTable.collectionCount} + 1`,
-          xp: sql`${usersTable.xp} + ${xpDelta}`,
-          updatedAt: new Date(),
+        .insert(usersTable)
+        .values({
+          clerkId,
+          username: clerkId,
+          country: "",
+          collectionCount: Math.max(1, totalCount),
+          xp: Math.max(xpDelta, totalXp),
         })
-        .where(eq(usersTable.clerkId, clerkId)),
+        .onConflictDoUpdate({
+          target: usersTable.clerkId,
+          set: {
+            collectionCount: sql`GREATEST(${usersTable.collectionCount} + 1, ${totalCount}::int)`,
+            xp: sql`GREATEST(${usersTable.xp} + ${xpDelta}::int, ${totalXp}::int)`,
+            updatedAt: new Date(),
+          },
+        }),
     );
 
     req.log?.info({ clerkId, xpDelta }, "Collection recorded");
@@ -295,7 +327,10 @@ router.get("/leaderboard", async (req, res) => {
   const country = countryQuery && countryQuery.length >= 2 && countryQuery.length <= 100 ? countryQuery : undefined;
 
   try {
-    const condition = country ? and(eq(usersTable.country, country), sql`${usersTable.collectionCount} > 0`) : sql`${usersTable.collectionCount} > 0`;
+    const condition = and(
+      country ? eq(usersTable.country, country) : ne(usersTable.country, ""),
+      sql`${usersTable.collectionCount} > 0`,
+    );
 
     const rows = await db
       .select()

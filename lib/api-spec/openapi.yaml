@@ -493,6 +493,16 @@ components:
           default: 10
           minimum: 0
           maximum: 1000
+        totalCount:
+          type: integer
+          description: Breeds collected on this phone, including this one
+          minimum: 0
+          maximum: 500
+        totalXp:
+          type: integer
+          description: XP on this phone, including this collect
+          minimum: 0
+          maximum: 100000
 
     SuccessResponse:
       type: object
